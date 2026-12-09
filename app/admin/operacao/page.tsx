@@ -74,6 +74,9 @@ export default function OperacaoPage() {
   const [saving,setSaving] = useState(false);
   const [csvCampaignId,setCsvCampaignId] = useState("");
   const [csvOperatorId,setCsvOperatorId] = useState("");
+  const [reactivationLead,setReactivationLead] = useState<Lead|null>(null);
+  const [reactivationReference,setReactivationReference] = useState("");
+  const [reactivationConfirmed,setReactivationConfirmed] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true); setError("");
@@ -128,7 +131,7 @@ export default function OperacaoPage() {
     submitted:contracts.filter(c=>["submetido","em_validacao"].includes(c.estado)).length,
     validated:contracts.filter(c=>["validado","ativado"].includes(c.estado)).length,
     chargebacks:contracts.filter(c=>c.estado==="chargeback").length,
-    blocked:leads.filter(l=>l.nao_contactar).length,
+    blocked:leads.filter(l=>l.nao_contactar || l.estado==="nao_contactar").length,
     fees:comissoes.filter(c=>c.estado==="ativa" && c.valor!==null).length,
   }),[leads,calls,contracts,comissoes]);
 
@@ -252,6 +255,17 @@ export default function OperacaoPage() {
     const {error:updateError}=await createClient().from("maima_leads").update(patch).eq("id",lead.id);
     if(updateError) setError("Não foi possível atualizar o estado da lead: "+updateError.message);
     else {setNotice("Estado da lead "+lead.nome+" atualizado para "+label(state)+".");await load();}
+  }
+
+  async function reactivateLead() {
+    if(profile?.role!=="admin" || !reactivationLead) return;
+    const reference=reactivationReference.trim();
+    if(!reference || !reactivationConfirmed){setError("Confirme a nova autorização e indique a respetiva referência antes de reativar.");return;}
+    setSaving(true);setError("");setNotice("");
+    const {error:updateError}=await createClient().from("maima_leads").update({nao_contactar:false,estado:"nova",reativacao_autorizacao_referencia:reference}).eq("id",reactivationLead.id);
+    if(updateError) setError("Não foi possível reativar a lead: "+updateError.message);
+    else {setNotice("Lead reativada pelo administrador. A nova autorização ficou registada.");setReactivationLead(null);setReactivationReference("");setReactivationConfirmed(false);await load();}
+    setSaving(false);
   }
 
   async function assignLead(lead:Lead,operatorId:string) {
@@ -445,8 +459,8 @@ export default function OperacaoPage() {
               {canManage&&<div className="flex flex-wrap items-start gap-3"><label className="text-xs font-semibold">Estado da lead<select value={lead.estado} onChange={e=>void updateLeadState(lead,e.target.value)} disabled={lead.nao_contactar || lead.estado==="nao_contactar"} className="mt-1 block rounded-lg border px-2 py-2 text-sm disabled:cursor-not-allowed disabled:bg-slate-100">{LEAD_STATES.map(state=><option key={state} value={state}>{label(state)}</option>)}</select></label><label className="text-xs font-semibold">Atribuir a<select value={lead.operador_id||""} onChange={e=>void assignLead(lead,e.target.value)} className="mt-1 block rounded-lg border px-2 py-2 text-sm"><option value="">Sem operador</option>{operators.map(o=><option key={o.user_id} value={o.user_id}>{o.nome||o.email}</option>)}</select></label></div>}
               {!canManage&&<span className="rounded-full bg-blue-50 px-3 py-1 text-xs font-semibold text-blue-800">{label(lead.estado)}</span>}
             </div>
-            {lead.nao_contactar&&<p className="mt-3 rounded-lg bg-red-50 p-3 text-sm font-semibold text-red-700">Esta pessoa foi marcada para não voltar a ser contactada.</p>}
-            {profile.role==="operador"&&lead.autorizacao_utilizacao==="autorizada"&&!lead.nao_contactar&&campaigns.some(c=>c.id===lead.campanha_id&&c.estado==="ativa")&&<div className="mt-4 grid gap-4 lg:grid-cols-2">
+            {(lead.nao_contactar||lead.estado==="nao_contactar")&&<div className="mt-3 rounded-lg bg-red-50 p-3"><p className="text-sm font-semibold text-red-700">Esta pessoa foi marcada para não voltar a ser contactada.</p>{profile.role==="admin"&&<button type="button" onClick={()=>{setReactivationLead(lead);setReactivationReference("");setReactivationConfirmed(false);}} className="mt-3 rounded-lg border border-red-300 bg-white px-3 py-2 text-sm font-semibold text-red-800">Reativar mediante nova autorização</button>}</div>}
+            {profile.role==="operador"&&lead.autorizacao_utilizacao==="autorizada"&&!lead.nao_contactar&&lead.estado!=="nao_contactar"&&campaigns.some(c=>c.id===lead.campanha_id&&c.estado==="ativa")&&<div className="mt-4 grid gap-4 lg:grid-cols-2">
               <form onSubmit={e=>void addCall(e,lead)} className="rounded-lg bg-slate-50 p-4">
                 <h4 className="font-semibold">Registar chamada</h4>
                 <label className="mt-3 block text-xs font-semibold">Resultado<select name="resultado" required className="mt-1 w-full rounded-lg border bg-white px-3 py-2">{CALL_OUTCOMES.map(([v,t])=><option key={v} value={v}>{t}</option>)}</select></label>
@@ -463,7 +477,7 @@ export default function OperacaoPage() {
               </form> : <div className="rounded-lg border border-emerald-200 p-4 text-sm text-slate-600">O registo do contrato ficará disponível depois de guardar uma chamada com resultado “Interessado” e consentimento confirmado.</div>}
             </div>}
             {profile.role==="operador"&&lead.autorizacao_utilizacao!=="autorizada"&&<p className="mt-3 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">Esta lead está bloqueada para chamadas até a coordenação confirmar a autorização.</p>}
-            {profile.role==="operador"&&lead.autorizacao_utilizacao==="autorizada"&&!lead.nao_contactar&&!campaigns.some(c=>c.id===lead.campanha_id&&c.estado==="ativa")&&<p className="mt-3 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">A campanha está planeada, pausada ou encerrada. Aguarde que a coordenação a ative antes de contactar esta lead.</p>}
+            {profile.role==="operador"&&lead.autorizacao_utilizacao==="autorizada"&&!lead.nao_contactar&&lead.estado!=="nao_contactar"&&!campaigns.some(c=>c.id===lead.campanha_id&&c.estado==="ativa")&&<p className="mt-3 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">A campanha está planeada, pausada ou encerrada. Aguarde que a coordenação a ative antes de contactar esta lead.</p>}
             {calls.filter(c=>c.lead_id===lead.id).length>0&&<details className="mt-3"><summary className="cursor-pointer text-sm font-semibold text-slate-700">Histórico de chamadas ({calls.filter(c=>c.lead_id===lead.id).length})</summary><div className="mt-2 space-y-2">{calls.filter(c=>c.lead_id===lead.id).map(c=><div key={c.id} className="rounded-lg bg-slate-50 p-3 text-sm"><p className="font-semibold">{CALL_OUTCOMES.find(x=>x[0]===c.resultado)?.[1]||c.resultado} · {fmt(c.chamada_em)}</p><p className="mt-1 text-slate-600">{c.notas||"Sem observações"} {c.duracao_segundos!==null?"· "+c.duracao_segundos+" s":""}</p></div>)}</div></details>}
           </article>)}
           {leads.length===0&&<p className="rounded-lg bg-slate-50 p-8 text-center text-sm text-slate-500">Ainda não existem leads atribuídas ou registadas.</p>}
@@ -494,6 +508,7 @@ export default function OperacaoPage() {
           <div className="mt-4 space-y-3">{operators.map(o=>{const opCalls=calls.filter(c=>c.operador_id===o.user_id);const opContracts=contracts.filter(c=>c.operador_id===o.user_id);const opValidated=opContracts.filter(c=>["validado","ativado"].includes(c.estado)).length;const fees=comissoes.filter(c=>c.operador_id===o.user_id&&c.estado==="ativa"&&c.valor!==null);const totals=fees.reduce((acc,c)=>({...acc,[c.moeda]:(acc[c.moeda]||0)+Number(c.valor)} as Record<string,number>),{} as Record<string,number>);const feeText=Object.entries(totals).map(([currency,amount])=>new Intl.NumberFormat("pt-PT",{style:"currency",currency}).format(amount)).join(" · ");return <div key={o.user_id} className="rounded-lg bg-slate-50 p-3"><p className="font-semibold">{o.nome||o.email}</p><p className="mt-1 text-sm text-slate-600">{opCalls.length} chamadas · {opContracts.length} contratos submetidos · {opValidated} validados</p><p className="mt-1 text-xs text-emerald-800">Comissões validadas: {feeText||"valor não configurado"}</p></div>})}{operators.length===0&&<p className="text-sm text-slate-500">Ainda não existem operadores ativos. O administrador pode criar as contas e atribuir os perfis em “Equipa e acessos”.</p>}</div>
         </div>
       </section>}
+      {reactivationLead&&profile.role==="admin"&&<div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4"><section role="dialog" aria-modal="true" aria-labelledby="reactivation-title" className="w-full max-w-lg rounded-2xl bg-white p-6 shadow-xl"><h2 id="reactivation-title" className="text-lg font-bold text-slate-900">Reativar lead — {reactivationLead.nome}</h2><p className="mt-2 text-sm leading-6 text-slate-600">Só prossiga se existir uma nova autorização expressa da pessoa para voltar a ser contactada. Registe a referência da prova (por exemplo, e-mail ou documento do contratante).</p><label className="mt-4 block text-sm font-semibold">Referência da nova autorização<input value={reactivationReference} onChange={e=>setReactivationReference(e.target.value)} required className="mt-1 w-full rounded-lg border px-3 py-2" placeholder="Ex.: e-mail de autorização de 09/12/2026"/></label><label className="mt-4 flex items-start gap-2 text-sm leading-5 text-slate-700"><input type="checkbox" checked={reactivationConfirmed} onChange={e=>setReactivationConfirmed(e.target.checked)} className="mt-1"/><span>Confirmo que a nova autorização foi recebida e verificada antes de reativar esta lead.</span></label><div className="mt-5 flex flex-wrap justify-end gap-2"><button type="button" onClick={()=>setReactivationLead(null)} className="rounded-lg border px-4 py-2 text-sm font-semibold">Cancelar</button><button type="button" disabled={saving||!reactivationReference.trim()||!reactivationConfirmed} onClick={()=>void reactivateLead()} className="rounded-lg bg-emerald-700 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">{saving?"A guardar...":"Confirmar reativação"}</button></div></section></div>}
       <p className="mt-8 text-center text-xs leading-5 text-slate-400">As leads com autorização pendente ou não autorizada não podem ser chamadas através deste módulo. Os valores de remuneração só devem ser configurados após confirmação contratual.</p>
     </section>
   </main>;
