@@ -240,6 +240,20 @@ export default function OperacaoPage() {
     finally{setSaving(false);}
   }
 
+  async function updateLeadState(lead:Lead,state:string) {
+    if(!LEAD_STATES.includes(state)) return;
+    if((lead.nao_contactar || lead.estado==="nao_contactar") && state!=="nao_contactar") {
+      setError("Esta lead está bloqueada para contacto. A alteração do bloqueio exige uma revisão específica da coordenação.");
+      return;
+    }
+    setError("");setNotice("");
+    const patch: {estado:string;nao_contactar?:boolean} = {estado:state};
+    if(state==="nao_contactar") patch.nao_contactar=true;
+    const {error:updateError}=await createClient().from("maima_leads").update(patch).eq("id",lead.id);
+    if(updateError) setError("Não foi possível atualizar o estado da lead: "+updateError.message);
+    else {setNotice("Estado da lead "+lead.nome+" atualizado para "+label(state)+".");await load();}
+  }
+
   async function assignLead(lead:Lead,operatorId:string) {
     setError("");setNotice("");
     const {error:updateError}=await createClient().from("maima_leads").update({operador_id:operatorId||null,estado:operatorId?"atribuida":"nova"}).eq("id",lead.id);
@@ -428,7 +442,7 @@ export default function OperacaoPage() {
           {leads.map(lead=><article key={lead.id} className="rounded-xl border border-slate-200 p-4 sm:p-5">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div><p className="text-xs text-slate-500">{campaignName(lead.campanha_id)} · {lead.origem}</p><h3 className="mt-1 font-bold text-slate-900">{lead.nome}</h3><p className="mt-1 text-sm text-slate-600">{lead.telefone||"Sem telefone"} {lead.email?"· "+lead.email:""}</p><p className="mt-2 text-xs text-slate-500">Estado: {label(lead.estado)} · Autorização: {label(lead.autorizacao_utilizacao)}</p>{canManage&&lead.autorizacao_referencia&&<p className="mt-1 text-xs text-emerald-800">Prova de autorização: {lead.autorizacao_referencia}</p>}</div>
-              {canManage&&<label className="text-xs font-semibold">Atribuir a<select value={lead.operador_id||""} onChange={e=>void assignLead(lead,e.target.value)} className="mt-1 block rounded-lg border px-2 py-2 text-sm"><option value="">Sem operador</option>{operators.map(o=><option key={o.user_id} value={o.user_id}>{o.nome||o.email}</option>)}</select></label>}
+              {canManage&&<div className="flex flex-wrap items-start gap-3"><label className="text-xs font-semibold">Estado da lead<select value={lead.estado} onChange={e=>void updateLeadState(lead,e.target.value)} disabled={lead.nao_contactar || lead.estado==="nao_contactar"} className="mt-1 block rounded-lg border px-2 py-2 text-sm disabled:cursor-not-allowed disabled:bg-slate-100">{LEAD_STATES.map(state=><option key={state} value={state}>{label(state)}</option>)}</select></label><label className="text-xs font-semibold">Atribuir a<select value={lead.operador_id||""} onChange={e=>void assignLead(lead,e.target.value)} className="mt-1 block rounded-lg border px-2 py-2 text-sm"><option value="">Sem operador</option>{operators.map(o=><option key={o.user_id} value={o.user_id}>{o.nome||o.email}</option>)}</select></label></div>}
               {!canManage&&<span className="rounded-full bg-blue-50 px-3 py-1 text-xs font-semibold text-blue-800">{label(lead.estado)}</span>}
             </div>
             {lead.nao_contactar&&<p className="mt-3 rounded-lg bg-red-50 p-3 text-sm font-semibold text-red-700">Esta pessoa foi marcada para não voltar a ser contactada.</p>}
